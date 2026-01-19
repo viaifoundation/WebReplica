@@ -1,0 +1,107 @@
+# WebReplica
+
+A powerful website cloning tool that can create local replicas of websites, with support for handling 403 redirects and optional large media file synchronization.
+
+## Features
+
+- 🌐 Clone entire websites with proper link rewriting
+- 🔒 Handle 403 Forbidden errors with configurable headers
+- 📁 Optional large media file synchronization (MP3, videos, images, etc.)
+- 🔗 Preserve relative and absolute links
+- 📝 Respect robots.txt (optional)
+- 🎯 Configurable depth and scope limits
+- 🚀 Fast parallel downloads
+
+## Installation
+
+```bash
+pip install -r requirements.txt
+```
+
+## Usage
+
+### Basic Usage
+
+Clone a website to a local directory:
+
+```bash
+python webreplica.py https://covenantopc.org
+```
+
+### With Media Files
+
+Include large media files (MP3, videos, etc.):
+
+```bash
+python webreplica.py https://covenantopc.org --include-media
+```
+
+### Handle 403 Errors
+
+Some websites block automated access. WebReplica automatically tries different strategies:
+
+```bash
+python webreplica.py https://biblerc.org --include-media
+```
+
+### Advanced Options
+
+```bash
+python webreplica.py <url> [options]
+
+Options:
+  --output-dir DIR       Output directory (default: ./cloned_site)
+  --include-media        Download large media files (MP3, videos, etc.)
+  --max-depth N          Maximum crawl depth (default: 5)
+  --max-pages N          Maximum number of pages to download (default: 1000)
+  --user-agent STR       Custom User-Agent string
+  --delay SECONDS        Delay between requests (default: 1)
+  --respect-robots       Respect robots.txt
+  --media-extensions     Comma-separated list of media extensions (default: mp3,mp4,avi,mov,wav,flac,ogg)
+```
+
+## Examples
+
+```bash
+# Clone covenantopc.org with all media files
+python webreplica.py https://covenantopc.org --include-media
+
+# Clone biblerc.org with custom settings
+python webreplica.py https://biblerc.org --include-media --max-depth 3 --delay 2
+
+# Clone with custom output directory
+python webreplica.py https://covenantopc.org --output-dir ./my_clone --include-media
+```
+
+## How It Works
+
+1. **Discovery**: Starts from the given URL and discovers all linked pages
+2. **Download**: Downloads HTML, CSS, JavaScript, and optionally media files
+3. **Rewriting**: Rewrites all links to point to local files
+4. **Error Handling**: Handles 403 errors by trying different User-Agent strings and headers
+5. **Media Filtering**: Optionally skips large media files unless `--include-media` is specified
+
+## Output Structure
+
+```
+cloned_site/
+├── index.html
+├── css/
+├── js/
+├── images/
+├── media/          # MP3, videos, etc. (if --include-media)
+└── ...
+```
+
+## Requirements
+
+- Python 3.7+
+- See `requirements.txt` for dependencies
+
+## License
+
+MIT License
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.
