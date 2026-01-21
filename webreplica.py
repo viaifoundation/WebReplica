@@ -29,12 +29,15 @@ class WebReplica:
         'mkv', 'wmv', 'flv', 'aac', 'opus', 'mpeg', 'mpg', '3gp'
     }
     
-    # Default User-Agent strings to try for 403 errors
+    # Default User-Agent: Firefox on MacBook
+    DEFAULT_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:121.0) Gecko/20100101 Firefox/121.0'
+    
+    # Alternative User-Agent strings to try for 403 errors (only if try_ua_switch is enabled)
     USER_AGENTS = [
+        DEFAULT_USER_AGENT,
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
     ]
     
     def __init__(
@@ -45,9 +48,10 @@ class WebReplica:
         max_depth: int = 5,
         max_pages: int = 1000,
         user_agent: Optional[str] = None,
-        delay: float = 1.0,
+        delay: float = 0.5,
         respect_robots: bool = False,
-        media_extensions: Optional[Set[str]] = None
+        media_extensions: Optional[Set[str]] = None,
+        try_ua_switch: bool = False
     ):
         self.base_url = base_url.rstrip('/')
         self.parsed_base = urlparse(self.base_url)
@@ -66,7 +70,8 @@ class WebReplica:
         if media_extensions:
             self.media_extensions = set(media_extensions)
         
-        self.user_agent = user_agent or self.USER_AGENTS[0]
+        self.try_ua_switch = try_ua_switch
+        self.user_agent = user_agent or self.DEFAULT_USER_AGENT
         self.session = requests.Session()
         self.session.headers.update({'User-Agent': self.user_agent})
         
@@ -102,6 +107,17 @@ class WebReplica:
                 return True
         
         return self.robots_parser.can_fetch(self.user_agent, url)
+    
+    def _is_valid_url(self, url: str) -> bool:
+        """Check if URL is a valid HTTP/HTTPS URL"""
+        try:
+            parsed = urlparse(url)
+            # Filter out non-HTTP URLs (tel:, mailto:, javascript:, etc.)
+            if parsed.scheme and parsed.scheme not in ('http', 'https', ''):
+                return False
+            return True
+        except Exception:
+            return False
     
     def _is_same_domain(self, url: str) -> bool:
         """Check if URL belongs to the same domain"""
@@ -142,11 +158,15 @@ class WebReplica:
         return self.output_dir / path
     
     def _download_file(self, url: str, retry_count: int = 3) -> Optional[bytes]:
-        """Download a file with retry logic and 403 handling"""
+        """Download a file with retry logic and optional 403 handling"""
+        # Reduce retry count if UA switching is disabled
+        if not self.try_ua_switch:
+            retry_count = 1
+        
         for attempt in range(retry_count):
             try:
-                # Try different User-Agents if we get 403
-                if attempt > 0:
+                # Try different User-Agents if we get 403 and UA switching is enabled
+                if self.try_ua_switch and attempt > 0:
                     self.session.headers['User-Agent'] = self.USER_AGENTS[attempt % len(self.USER_AGENTS)]
                 
                 response = self.session.get(url, timeout=30, allow_redirects=True)
@@ -154,33 +174,39 @@ class WebReplica:
                 if response.status_code == 200:
                     return response.content
                 elif response.status_code == 403:
-                    if attempt < retry_count - 1:
+                    if self.try_ua_switch and attempt < retry_count - 1:
                         print(f"  ⚠️  403 Forbidden for {url}, trying different User-Agent...")
-                        time.sleep(self.delay * 2)
+                        time.sleep(self.delay)
                         continue
                     else:
-                        print(f"  ❌ 403 Forbidden for {url} (all attempts failed)")
+                        # Only print if not trying UA switch (to reduce noise)
+                        if not self.try_ua_switch:
+                            print(f"  ⚠️  403 Forbidden: {url}")
                         self.failed_urls.add(url)
                         return None
                 elif response.status_code == 404:
-                    print(f"  ⚠️  404 Not Found: {url}")
+                    # Don't print 404s to reduce noise
                     self.failed_urls.add(url)
                     return None
                 else:
-                    print(f"  ⚠️  HTTP {response.status_code} for {url}")
                     if attempt < retry_count - 1:
-                        time.sleep(self.delay)
+                        time.sleep(self.delay * 0.5)
                         continue
                     self.failed_urls.add(url)
                     return None
                     
             except requests.exceptions.RequestException as e:
+                # Skip non-HTTP URLs silently (tel:, mailto:, etc.)
+                if 'No connection adapters' in str(e):
+                    self.failed_urls.add(url)
+                    return None
                 if attempt < retry_count - 1:
-                    print(f"  ⚠️  Error downloading {url}: {e}, retrying...")
-                    time.sleep(self.delay * 2)
+                    time.sleep(self.delay * 0.5)
                     continue
                 else:
-                    print(f"  ❌ Failed to download {url}: {e}")
+                    # Only print errors for HTTP URLs
+                    if url.startswith(('http://', 'https://')):
+                        print(f"  ⚠️  Error downloading {url}: {e}")
                     self.failed_urls.add(url)
                     return None
         
@@ -293,7 +319,10 @@ class WebReplica:
             soup = BeautifulSoup(content, 'lxml')
             for tag in soup.find_all('a', href=True):
                 link_url = urljoin(url, tag['href'])
-                if self._is_same_domain(link_url) and link_url not in self.visited_urls:
+                # Filter out invalid URLs and check domain
+                if (self._is_valid_url(link_url) and 
+                    self._is_same_domain(link_url) and 
+                    link_url not in self.visited_urls):
                     # Remove fragments
                     link_url = link_url.split('#')[0]
                     links.add(link_url)
@@ -453,8 +482,13 @@ def main():
     parser.add_argument(
         '--delay',
         type=float,
-        default=1.0,
-        help='Delay between requests in seconds (default: 1.0)'
+        default=0.5,
+        help='Delay between requests in seconds (default: 0.5)'
+    )
+    parser.add_argument(
+        '--try-ua-switch',
+        action='store_true',
+        help='Try different User-Agents on 403 errors (slower, default: False)'
     )
     parser.add_argument(
         '--respect-robots',
@@ -481,7 +515,8 @@ def main():
         user_agent=args.user_agent,
         delay=args.delay,
         respect_robots=args.respect_robots,
-        media_extensions=media_extensions
+        media_extensions=media_extensions,
+        try_ua_switch=args.try_ua_switch
     )
     
     try:
