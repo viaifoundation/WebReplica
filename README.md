@@ -14,6 +14,21 @@ A powerful website cloning tool that can create local replicas of websites, with
 
 ## Installation
 
+1. **Create a virtual environment** (recommended):
+
+```bash
+# Create virtual environment
+python3 -m venv venv
+
+# Activate virtual environment
+# On macOS/Linux:
+source venv/bin/activate
+# On Windows:
+# venv\Scripts\activate
+```
+
+2. **Install dependencies**:
+
 ```bash
 pip install -r requirements.txt
 ```

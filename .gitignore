@@ -4,9 +4,16 @@ __pycache__/
 *$py.class
 *.so
 .Python
-env/
+
+# Virtual environments
 venv/
+env/
 ENV/
+.venv/
+.env/
+virtualenv/
+venv.bak/
+env.bak/
 build/
 develop-eggs/
 dist/
