@@ -134,6 +134,38 @@ class WebReplica:
         ext = Path(path).suffix.lstrip('.')
         return ext in self.media_extensions
     
+    def _extract_css_urls(self, css_content: str, base_url: str) -> Set[str]:
+        """Extract all url() references from CSS content"""
+        urls = set()
+        # Match url() with optional quotes (single, double, or none)
+        pattern = r"url\(['\"]?([^'\"\)\s]+)['\"]?\)"
+        for match in re.finditer(pattern, css_content):
+            url = match.group(1).strip()
+            # Skip data URIs and empty URLs
+            if url and not url.startswith('data:'):
+                absolute_url = urljoin(base_url, url)
+                urls.add(absolute_url)
+        return urls
+    
+    def _download_css_assets(self, css_urls: Set[str]):
+        """Download all images/fonts referenced in CSS"""
+        for url in css_urls:
+            if url in self.downloaded_files or url in self.failed_urls:
+                continue
+            if not self._is_same_domain(url):
+                continue
+            if not self._check_robots_txt(url):
+                continue
+            
+            print(f"🎨 Downloading CSS asset: {url}")
+            content = self._download_file(url)
+            if content:
+                file_path = self._get_file_path(url)
+                self.downloaded_files[url] = str(file_path)
+                self._save_file(content, file_path)
+                self.stats['images'] += 1
+                time.sleep(self.delay * 0.25)  # Shorter delay for assets
+    
     def _get_file_path(self, url: str) -> Path:
         """Convert URL to local file path"""
         parsed = urlparse(url)
@@ -286,6 +318,51 @@ class WebReplica:
         
         return re.sub(r"url\(['\"]?([^'\"]+)['\"]?\)", replace_url, css_content)
     
+    def _process_css_files(self, soup: BeautifulSoup, page_url: str):
+        """Download external CSS files and their referenced assets"""
+        all_css_urls = set()
+        
+        # Process external CSS files (<link rel="stylesheet">)
+        for link in soup.find_all('link', rel='stylesheet'):
+            href = link.get('href')
+            if not href:
+                continue
+            
+            css_url = urljoin(page_url, href)
+            
+            # Skip if already processed or not same domain
+            if css_url in self.downloaded_files or not self._is_same_domain(css_url):
+                continue
+            
+            print(f"📋 Downloading CSS: {css_url}")
+            css_content = self._download_file(css_url)
+            if css_content:
+                try:
+                    css_text = css_content.decode('utf-8', errors='ignore')
+                except Exception:
+                    css_text = css_content.decode('latin-1', errors='ignore')
+                
+                # Extract URLs from CSS and download assets
+                css_asset_urls = self._extract_css_urls(css_text, css_url)
+                all_css_urls.update(css_asset_urls)
+                
+                # Save CSS file and track it
+                file_path = self._get_file_path(css_url)
+                self.downloaded_files[css_url] = str(file_path)
+                self._save_file(css_content, file_path)
+                self.stats['css'] += 1
+        
+        # Process inline <style> blocks
+        for style in soup.find_all('style'):
+            if style.string:
+                inline_urls = self._extract_css_urls(style.string, page_url)
+                all_css_urls.update(inline_urls)
+        
+        # Download all CSS-referenced assets
+        if all_css_urls:
+            print(f"  🖼️  Found {len(all_css_urls)} CSS assets to download")
+            self._download_css_assets(all_css_urls)
+    
     def _process_page(self, url: str, depth: int) -> Set[str]:
         """Download a page and extract links"""
         if url in self.visited_urls or depth > self.max_depth:
@@ -308,7 +385,14 @@ class WebReplica:
         file_path = self._get_file_path(url)
         self.downloaded_files[url] = str(file_path)
         
-        # Rewrite links before saving
+        # Parse HTML to extract and download CSS files + assets FIRST
+        try:
+            soup = BeautifulSoup(content, 'lxml')
+            self._process_css_files(soup, url)
+        except Exception as e:
+            print(f"  ⚠️  Error processing CSS: {e}")
+        
+        # Rewrite links before saving (now CSS assets are already downloaded)
         content = self._rewrite_links(content, url)
         self._save_file(content, file_path)
         self.stats['pages'] += 1
